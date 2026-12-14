@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fama-French Fund Attribution</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/plotly.js/2.35.2/plotly.min.js"></script>
+<style>
+  :root { --ink:#1F2430; --muted:#5B6475; --grid:#E3E7EE; --teal:#00798C; --orange:#D9822B; --red:#B3412E; --bg:#F6F7F9; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: Calibri, "Segoe UI", Carlito, Arial, sans-serif; color:var(--ink); background:var(--bg); }
+  header { padding:14px 24px; background:#fff; border-bottom:1px solid var(--grid); } header h1 { font-size:20px; margin:0; } header .sub { color:var(--muted); font-size:13px; }
+  main { padding:18px 24px; max-width:1400px; margin:0 auto; display:grid; grid-template-columns: 300px minmax(0,1fr); gap:18px; }
+  .card { background:#fff; border:1px solid var(--grid); border-radius:10px; padding:14px 18px; margin-bottom:16px; }
+  h3 { font-size:15px; margin:0 0 10px; }
+  select, input { font:inherit; width:100%; padding:5px 8px; border:1px solid var(--grid); border-radius:6px; margin-bottom:10px; }
+  label { font-size:12px; color:var(--muted); }
+  .kpis { display:grid; grid-template-columns: repeat(4, 1fr); gap:10px; }
+  .kpi { border:1px solid var(--grid); border-radius:8px; padding:8px 12px; } .kpi .l { font-size:12px; color:var(--muted); } .kpi .v { font-size:21px; font-weight:700; }
+  .verdict { margin-top:12px; padding:10px 14px; border-radius:8px; font-size:15px; } .yes { background:#E6F2F4; } .no { background:#F3F4F7; }
+  table { width:100%; border-collapse:collapse; font-size:14px; } th, td { padding:6px 8px; border-bottom:1px solid var(--grid); text-align:right; } th:first-child, td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:600; } .sig { font-weight:700; }
+  .note { color:var(--muted); font-size:12.5px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } .kpis { grid-template-columns: 1fr 1fr; } }
+</style>
+</head>
+<body>
+<header><h1>Is a fund's return skill or factor exposure?</h1>
+<div class="sub">Monthly excess returns regressed on Kenneth French's factors, with Newey-West standard errors. Pick a fund, a model and a window; the regression runs in your browser.</div></header>
+<main>
+  <div>
+    <div class="card">
+      <label>Fund</label><select id="fund"></select>
+      <label>Factor model</label><select id="model"></select>
+      <label>From</label><input id="from" type="month">
+      <label>To</label><input id="to" type="month">
+      <div class="note" id="avail"></div>
+    </div>
+  </div>
+  <div>
+    <div class="card"><div class="kpis" id="kpis"></div><div class="verdict" id="verdict"></div></div>
+    <div class="card"><h3>Where the return came from (% per year over T-bills)</h3><div id="bars" style="height:300px"></div></div>
+    <div class="card"><h3>Factor loadings</h3><table id="tbl"></table></div>
+    <div class="note">Factors: Kenneth R. French Data Library. Fund prices: Yahoo Finance, dividend-adjusted. Past returns; not investment advice.</div>
+  </div>
+</main>
+<script>/*ENGINE_JS*/</script>
+<script>
+const D = /*DATA*/null;
+const INK = "#1F2430", GRID = "#E3E7EE", RED = "#B3412E";
+const FCOL = { "Mkt-RF": INK, SMB: "#4B6FB5", HML: "#D9822B", RMW: "#5E9E4A", CMA: "#8A6BBE", Mom: "#7FB8C2" };
+const LABEL = { "Mkt-RF": "Market", SMB: "Size (small minus big)", HML: "Value (high minus low book-to-market)", RMW: "Profitability (robust minus weak)", CMA: "Investment (conservative minus aggressive)", Mom: "Momentum" };
+const font = { family: "Calibri, Carlito, Arial", size: 13, color: INK };
+const pct = (x, d = 2) => (x * 100).toFixed(d) + "%";
+const fs = document.getElementById("fund"), ms = document.getElementById("model");
+fs.innerHTML = Object.entries(D.funds).map(([k, v]) => `<option value="${k}">${k} · ${v.name}${v.active ? "" : " (passive)"}</option>`).join("");
+ms.innerHTML = Object.keys(D.models).map(m => `<option ${m === "FF5+Mom" ? "selected" : ""}>${m}</option>`).join("");
+function span(f) { const i = D.funds[f].r.map((v, j) => v === null ? -1 : j).filter(j => j >= 0); return [D.months[i[0]], D.months[i[i.length - 1]]]; }
+function setRange() { const [a, b] = span(fs.value); document.getElementById("from").value = a; document.getElementById("to").value = b; document.getElementById("avail").textContent = `Data for ${fs.value}: ${a} to ${b}.`; }
+function render() {
+  const a = document.getElementById("from").value, b = document.getElementById("to").value;
+  const r = FF.fit(D, fs.value, ms.value, a, b);
+  const items = [["Excess return", pct(r.excess_return_ann) + "/yr"], ["Alpha", pct(r.alpha_ann) + "/yr"], ["Alpha t-stat (Newey-West)", r.alpha_t.toFixed(2)], ["R²", r.r2.toFixed(2)]];
+  document.getElementById("kpis").innerHTML = items.map(([l, v], i) => `<div class="kpi"><div class="l">${l}</div><div class="v" id="k${i}">${v}</div></div>`).join("");
+  const sig = Math.abs(r.alpha_t) >= 1.96, vd = document.getElementById("verdict");
+  const fac = r.excess_return_ann - r.alpha_ann;
+  vd.className = "verdict " + (sig ? "yes" : "no");
+  vd.innerHTML = `${r.months} months (${r.start} to ${r.end}). Factor exposure explains ${pct(fac)} a year of the ${pct(r.excess_return_ann)} excess return. ` +
+    (sig ? `<b>The alpha of ${pct(r.alpha_ann)} is statistically significant</b> (|t| ≥ 1.96).` : `<b>The alpha of ${pct(r.alpha_ann)} is not distinguishable from zero</b> (|t| < 1.96): the record is consistent with no skill.`);
+  const fac_ = Object.keys(r.betas);
+  Plotly.react("bars", fac_.map(f => ({ type: "bar", orientation: "h", y: ["Return"], x: [r.contrib_ann[f] * 100], name: f, marker: { color: FCOL[f] } }))
+    .concat([{ type: "bar", orientation: "h", y: ["Return"], x: [r.alpha_ann * 100], name: "Alpha", marker: { color: RED } },
+      { type: "scatter", mode: "markers", y: ["Return"], x: [r.excess_return_ann * 100], name: "Total", marker: { symbol: "diamond", size: 14, color: "white", line: { color: INK, width: 2 } } }]),
+    { barmode: "relative", margin: { l: 60, r: 10, t: 10, b: 40 }, font, legend: { orientation: "h", y: 1.25 }, xaxis: { gridcolor: GRID, zerolinecolor: "#9AA3B2", ticksuffix: "%" } },
+    { displayModeBar: false, responsive: true });
+  document.getElementById("tbl").innerHTML = `<tr><th>Factor</th><th>Beta</th><th>t-stat</th><th>Contribution per year</th></tr>` +
+    fac_.map(f => `<tr><td>${LABEL[f]}</td><td>${r.betas[f].toFixed(2)}</td><td class="${Math.abs(r.beta_t[f]) >= 1.96 ? "sig" : ""}">${r.beta_t[f].toFixed(2)}</td><td>${pct(r.contrib_ann[f])}</td></tr>`).join("");
+}
+fs.onchange = () => { setRange(); render(); };
+["model", "from", "to"].forEach(id => document.getElementById(id).addEventListener("input", render));
+setRange(); render();
+</script>
+</body>
+</html>
